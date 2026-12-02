@@ -292,10 +292,18 @@ recover, monitor, or summarize that style of project.
     the SRA split produced a barcode/UMI read and cDNA read only. Base the
     decision on read lengths and metadata, not on file count alone.
 
+### Verify Cell Ranger chemistry for each gene expression sample
+
+Check the sample-specific GEO/SRA record and any relevant paper methods or supplements. Verify that each SRR belongs to the GSM and library being processed. Start with automatic chemistry detection and compare Cell Ranger’s call for those reads with the documented chemistry.
+
+- **Agreement.** Proceed and record the chemistry, the documentation source, and Cell Ranger’s automatic call in the sample report.
+- **Inconclusive automatic call.** Use the documented chemistry if the sample mapping and read evidence support it. Record the detection result, source, and rationale for the explicit choice. If the evidence is insufficient, leave the chemistry unresolved and flag the sample for review.
+- **Confident conflicting call.** Flag the sample for the user’s review before accepting either call. Report the GSM and associated SRR(s), both chemistry calls, the documentation source, and the supporting read evidence. For example, if GEO documents 3′ and Cell Ranger confidently calls 5′, recheck the GSM-to-SRR mapping and inspect the FASTQ read layout. Include the observed R1/R2 lengths, barcode and UMI placement where identifiable, and relevant Cell Ranger detection output.
+
 ### Cell Ranger Defaults That Worked
 
 - Use `cellranger count` for GEX libraries with:
-  - `--chemistry=SC3Pv3` when metadata and read lengths match 10x 3' v3.
+  - For a supported explicit choice of 10x 3′ v3 after inconclusive auto-detection, use `--chemistry=SC3Pv3`.
   - `--include-introns=true` for single-nucleus or when intronic counts are
     desired.
   - `--create-bam=true` when velocyto/scVelo loom generation is required.
@@ -419,7 +427,7 @@ recover, monitor, or summarize that style of project.
 - Do not recommend moving `fastq_input/<sample>` until all requested deliverables
   for that sample exist, especially loom files when `--create-bam`/velocyto was
   requested.
-- Treat SRA/GEO metadata as authoritative for sample grouping, chemistry, organism, and read layout.
+- Use sample-specific GEO/SRA records to establish sample grouping, organism, and expected read layout. For chemistry, follow [the sample-level verification rule](#verify-cell-ranger-chemistry-for-each-gene-expression-sample).
 - Never pair an ATAC and a GEX accession as Multiome on name similarity alone; confirm from GEO that they share a GEM well.
 - Do not drop an ATAC fragments file's `.tbi`. In the production queue, confirm each sample's tech label before it starts; the PBS cluster mode accepts `rna`/`snrna` only.
 - For large studies, process one sample at a time or in bounded batches so failed samples do not force rerunning successful ones.
