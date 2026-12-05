@@ -1,16 +1,34 @@
-# SRA / GEO single-cell preprocessing
+# SRA-to-Cell Ranger preprocessing
 
-Windows Docker workflow and reusable Codex skill, packaged from the production
-deployment on 2026-10-20. Downloads can overlap preprocessing, but only one sample
-occupies the entire conversion → Cell Ranger → loom → archive → verification →
-cleanup lifecycle. Dashboard: http://127.0.0.1:9123 (local access only).
+**`sra-cellranger` is a Codex skill for turning public GEO/SRA sequencing runs into Cell Ranger results that can be audited and reproduced.** It helps map runs to biological samples, stage FASTQs with the correct read roles, select the appropriate pipeline, and verify results and raw-read archives.
 
-原有 `skills/sra-auto-pipeline` 保留为历史内容；新 Windows 部署请使用
-`sra-cellranger`，不要让两个 skill 启动两个调度器。
+## What the skill helps with
 
-This repository is private. The owner must grant colleagues access before they
-can clone it. No public/open-source license is asserted here; third-party tools
-retain their respective licensing and must be obtained separately.
+- **Keep sample grouping and read roles explicit.** Combine runs from the same sample, check barcode and cDNA read layout, and resolve ambiguous read assignments before counting.
+- **Choose the pipeline for the assay.** Use Cell Ranger for single-cell or single-nucleus RNA, Cell Ranger ATAC for standalone ATAC, or Cell Ranger ARC for matched Multiome gene expression and chromatin accessibility libraries.
+- **Recover long runs.** The Windows Docker deployment tracks stage checkpoints and can overlap one download with one sample's preprocessing lifecycle.
+- **Preserve evidence.** Keep expression matrices, QC reports, logs, optional RNA velocity loom files, and original FASTQ archives with verification records. ATAC and Multiome outputs include fragments and their indexes.
+
+## Local dashboard
+
+After starting the Windows service, open [the local dashboard](http://127.0.0.1:9123). It shows each sample's current stage and recent logs, with controls to pause or resume the queue and retry failed samples.
+
+```text
+Example queue view with illustrative sample names
+
+Sample      Status   Stage
+sample-a    Active   Cell Ranger
+sample-b    Active   Downloading
+sample-c    Done     Archive verified
+```
+
+## Getting started
+
+1. Read the [Codex skill](skills/sra-cellranger/SKILL.md) and use it with a GEO series accession, an SRA run table, or compatible local FASTQs.
+2. Follow the [Windows deployment guide](docs/WINDOWS-DEPLOYMENT.md) for the monitored Docker workflow.
+3. Run one representative sample and review its read layout, chemistry, QC and archived outputs before submitting the full study.
+
+The repository is private. Colleagues need repository access and must obtain third-party tools and references under their respective licenses.
 
 ## Technology label (RNA / snRNA / ATAC / Multiome)
 
