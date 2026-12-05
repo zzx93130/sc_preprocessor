@@ -24,11 +24,9 @@ sample-c    Done     Archive verified
 
 ## Getting started
 
-1. Read the [Codex skill](skills/sra-cellranger/SKILL.md) and use it with a GEO series accession, an SRA run table, or compatible local FASTQs.
+1. Read the [skill](skills/sra-cellranger/SKILL.md) and use it with a GEO series accession, an SRA run table, or compatible local FASTQs.
 2. Follow the [Windows deployment guide](docs/WINDOWS-DEPLOYMENT.md) for the monitored Docker workflow.
 3. Run one representative sample and review its read layout, chemistry, QC and archived outputs before submitting the full study.
-
-The repository is private. Colleagues need repository access and must obtain third-party tools and references under their respective licenses.
 
 ## Technology label (RNA / snRNA / ATAC / Multiome)
 
