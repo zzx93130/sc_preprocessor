@@ -1,6 +1,6 @@
 # SRA-to-Cell Ranger preprocessing
 
-**`sra-cellranger` is a Codex skill for turning public GEO/SRA sequencing runs into Cell Ranger results that can be audited and reproduced.** It helps map runs to biological samples, stage FASTQs with the correct read roles, select the appropriate pipeline, and verify results and raw-read archives.
+**`sra-cellranger` is a skill for turning public GEO/SRA sequencing runs into Cell Ranger results that can be audited and reproduced.** It helps map runs to biological samples, stage FASTQs with the correct read roles, select the appropriate pipeline, and verify results and raw-read archives.
 
 ## What the skill helps with
 
