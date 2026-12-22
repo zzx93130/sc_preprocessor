@@ -86,7 +86,8 @@ skill 是操作说明，不是服务本身；必须同时部署本仓库的 `pip
 ## 5. 结果与验证
 
 结果在 `<DataRoot>\archive\<project>\<sample>`，默认 project 为 `default`。
-必须核验矩阵、BAM/BAI、loom、原始 FASTQ ZIP、SHA/CRC/manifest 与日志。
+每个样本的 `archives/` 保存 FASTQ ZIP、SHA-256 和成员清单，`results/outs/` 保存矩阵与质控报告，`logs/` 和 `repro/` 保存日志与复现记录。生成 loom 时保存在 `loom/<sample>.loom`。详见[统一归档结构](../skills/sra-cellranger/SKILL.md#archive-layout)。
+按建库类型与保留策略核验矩阵、BAM/BAI、loom 或 fragments 及索引，并核验 FASTQ ZIP、SHA/CRC、清单与日志。
 仪表盘 `done` 不等于所有独立科学/结构审计都通过。
 
 额外结构审计示例（将路径/样本替换为本机实际值；不操作运行中的样本）：

@@ -38,6 +38,51 @@ copy-only and release-after-verification NAS plans, and final reconciliation
 against the input CSV. Report processing, structural audit and archive
 verification counts separately. Apply the local retention policy for each plan.
 
+## Archive layout
+
+Use the Windows queue's sample-first layout for new archives on every host.
+The queue reads `paths.archive_root` and `project` from `config.yaml`.
+The default archive root is `<DataRoot>/archive` and the default project is
+`default`. Keep the configured project name across machines.
+
+```text
+<archive_root>/<project>/<sample>/
+├── archives/
+│   ├── <sample>.fastq.zip
+│   ├── <sample>.fastq.zip.sha256
+│   └── <sample>.fastq.manifest.json
+├── results/outs/
+├── loom/<sample>.loom
+├── logs/
+└── repro/
+```
+
+Use the registered sample ID, including the shared ID for paired Multiome
+libraries. Keep each sample's FASTQ ZIP, SHA-256 sidecar and member manifest
+together. Retain assay-specific matrices, summaries and QC under `results/outs/`.
+Include loom only for RNA runs that generate it. Preserve logs and reproduction
+records with the sample. The Windows queue saves versions, pipeline provenance
+and a reproduction script. Keep working files and batch reports outside the
+sample archive.
+
+The standalone helper uses `<outdir>/archive/<project>/<sample>/` and accepts
+`--project` (default `default`). It saves command logs and run metadata and
+does not generate loom. Its separate `--storage` destination receives the
+FASTQ bundle under `<project>/<sample>/archives/`. The compact copy utility
+writes only `results/outs/` beneath each sample in the selected project.
+
+The Docker wrappers write results and logs under
+`<WORK>/archive/<CR_PROJECT>/<sample>/` by default. Set `CR_ARCHIVE_ROOT`
+to change the archive root. An explicit `CR_RESULTS_BASE` retains the legacy
+`<CR_RESULTS_BASE>/<sample>/outs` override. These wrappers run the count step
+only. Verify the FASTQ bundle separately before marking an archive complete.
+
+When copying to a NAS, preserve the subtree relative to the archive root.
+For example, a NAS archive root of `GSE135893/scpre_archive` gives
+`GSE135893/scpre_archive/default/GSM4037299/results/outs/`.
+Recognize historical layouts during recovery and audit. Moving or replacing
+an existing archive requires a separate migration request.
+
 ## Quick Start
 
 Use `scripts/sra_cellranger_pipeline.py` for repeatable SRA-to-Cell-Ranger runs. Start with `--dry-run` and a small accession list before launching a large job.
@@ -207,7 +252,7 @@ Operating rules for labels:
    - For matrix-only GEX, `--create-bam=false` may save space. Keep `--create-bam=true` when BAM or velocyto loom is required; preserve explicit user choices. Use intron inclusion only when appropriate and `--disable-ui` for unattended runs.
 
 5. Retain results and clean caches:
-   - Copy or preserve `outs/` for each Cell Ranger sample under `results/<sample>/outs`.
+   - Copy or preserve `outs/` for each Cell Ranger sample under `<archive_root>/<project>/<sample>/results/outs`.
    - For disk-limited workflows, keep only `raw_feature_bc_matrix/`, `filtered_feature_bc_matrix/`, `web_summary.html`, `metrics_summary.csv`, and `molecule_info.h5`.
    - Keep logs and generated report.
    - Remove SRA cache, temporary decompressed FASTQs, and Cell Ranger pipestance intermediates after confirming outputs and FASTQ archive upload.
@@ -226,21 +271,6 @@ These notes capture lessons from the IPF SRP556117/GSE286182 processing run on
 Windows with Docker Desktop, Cell Ranger 10, SRA Toolkit, and velocyto/scVelo
 loom generation. Prefer these conventions when the user asks to continue,
 recover, monitor, or summarize that style of project.
-
-### Directory Layout
-
-- Keep a stable project root such as `E:\IPF_data\cellranger`.
-- Use stable output directories:
-  - `raw_fastq/` for gzipped `{SRR}_*.fastq.gz` extracted from SRA.
-  - `fastq_input/<sample>/` for Cell Ranger-compatible staged FASTQ names.
-  - `outputs/<sample>/` for the active Cell Ranger pipestance.
-  - `results/<sample>/outs/` for retained downstream Cell Ranger outputs.
-  - `loom/<sample>/<sample>.loom` for velocyto/scVelo output.
-  - `logs/` for launcher logs and per-run `run_*.log` files.
-  - `reports/` for inventory snapshots and audit CSVs.
-- Treat `results/<sample>/outs` and `loom/<sample>/<sample>.loom` as the
-  durable deliverables. `outputs/<sample>` is a working pipestance unless the
-  user asks to keep it for debugging or resume.
 
 ### Windows and Docker Execution
 
@@ -313,7 +343,7 @@ Check the sample-specific GEO/SRA record and any relevant paper methods or suppl
   - `--create-bam=true` when velocyto/scVelo loom generation is required.
   - `--disable-ui`.
   - `--localcores` and `--localmem` matched to Docker Desktop allocation.
-- Preserve compact downstream outputs in `results/<sample>/outs`, including:
+- Preserve compact downstream outputs in `<archive_root>/<project>/<sample>/results/outs`, including:
   `filtered_feature_bc_matrix/`, `raw_feature_bc_matrix/`, H5 matrices,
   `web_summary.html`, `metrics_summary.csv`, `molecule_info.h5`, optional
   `cloupe.cloupe`, and BAM/BAI when loom generation or downstream BAM use is
@@ -336,7 +366,7 @@ Check the sample-specific GEO/SRA record and any relevant paper methods or suppl
   - Skip re-sorting if `cellsorted_possorted_genome_bam.bam` already exists and
     passes `quickcheck`.
 - On Windows Docker, run velocyto in a Docker volume or Linux-backed workspace
-  and copy the final loom back to `loom/<sample>/<sample>.loom`. Avoid assuming
+  and copy the final loom back to `<archive_root>/<project>/<sample>/loom/<sample>.loom`. Avoid assuming
   velocyto writes directly to the host path unless the script explicitly copies
   `/sample/velocyto/*.loom` to the mounted output directory.
 - Typical velocyto settings:
@@ -350,20 +380,20 @@ Check the sample-specific GEO/SRA record and any relevant paper methods or suppl
 ### Monitoring and Completion Checks
 
 - To check status, inspect in this order:
-  - Presence and size of `results/<sample>/outs/metrics_summary.csv`.
-  - Presence and size of `loom/<sample>/<sample>.loom` when loom was requested.
+  - Presence and size of `<archive_root>/<project>/<sample>/results/outs/metrics_summary.csv`.
+  - Presence and size of `<archive_root>/<project>/<sample>/loom/<sample>.loom` when loom was requested.
   - Newest `logs/run_*.log` tail.
   - Active Docker containers and scheduled task/process state.
 - A sample with Cell Ranger metrics but no loom is not complete if loom was
-  requested. Do not tell the user to move `fastq_input/<sample>` until the loom
+  requested. Do not tell the user to move `<staged_fastq_dir>` until the loom
   exists or the user decides to skip loom generation.
 - When reporting a completed sample, include:
-  - Final `results/<sample>/outs` path.
+  - Final `<archive_root>/<project>/<sample>/results/outs` path.
   - Key metrics from `metrics_summary.csv`: estimated cells, mean reads/cell,
     median genes/cell, median UMI/cell, total reads, valid barcodes, Q30 RNA
     read, and fraction reads in cells.
   - Loom path if available.
-  - Whether `fastq_input/<sample>` exists and can be moved to other storage.
+  - Whether `<staged_fastq_dir>` exists and can be moved to other storage.
 - If a run is still active, report the active sample and newest meaningful log
   progress, for example Cell Ranger stage, velocyto BAM sorting, intron scan,
   first N million reads, or counting batch number. Do not duplicate or restart
@@ -381,7 +411,7 @@ Check the sample-specific GEO/SRA record and any relevant paper methods or suppl
 - Interrupted Cell Ranger:
   - Prefer a resume script if the pipestance still exists and Cell Ranger can
     resume cleanly.
-  - If only compact results remain, rerun from `fastq_input/<sample>` when
+  - If only compact results remain, rerun from `<staged_fastq_dir>` when
     staged FASTQs are still available.
 - Failed fasterq-dump:
   - Check disk space and temporary directory.
@@ -404,14 +434,14 @@ Check the sample-specific GEO/SRA record and any relevant paper methods or suppl
 
 - For samples that repeatedly fail on Windows due to Docker memory or disk,
   move processing to a Linux server:
-  - Transfer the local SRA files or staged `fastq_input/<sample>` directory.
+  - Transfer the local SRA files or staged `<staged_fastq_dir>` directory.
   - Transfer or install the same Cell Ranger reference.
   - Install Cell Ranger, SRA Toolkit, samtools, velocyto, and Python/loompy
     dependencies.
   - Run a Linux-native script that stages FASTQs, runs `cellranger count` with
     BAM enabled, creates a CB/UB-filtered BAM for velocyto, writes the loom, and
     copies compact outputs back.
-  - Bring back `results/<sample>/outs`, `loom/<sample>/<sample>.loom`, logs, and
+  - Bring back `<archive_root>/<project>/<sample>/results/outs`, `<archive_root>/<project>/<sample>/loom/<sample>.loom`, logs, and
     a metrics summary.
 
 ## Bundled Resources
@@ -421,14 +451,14 @@ Check the sample-specific GEO/SRA record and any relevant paper methods or suppl
 - `scripts/inspect_fastq_reads.py`: print read lengths of split FASTQs per accession and suggest a `read_map` for `rna` or `atac`.
 - `scripts/run_cellranger_atac_arc_docker.sh`: Docker linux/amd64 wrapper for `cellranger-atac count` (`atac <sample>`) and `cellranger-arc count` (`multiome <sample>`), with barcode-read length check, generated `libraries.csv`, and compact output copy.
 - `scripts/run_cellranger_count_docker.sh`: Docker linux/amd64 `cellranger count` wrapper with symlink source mounts, version/memory preflight, optional chemistry autodetection, and compact output copy.
-- `scripts/copy_cellranger_outputs.py`: copy the compact downstream Cell Ranger, ATAC or ARC artifacts from run directories into a stable results directory (assay auto-detected).
+- `scripts/copy_cellranger_outputs.py`: pass `--dest <archive_root> [--project default]` for compact exports. Use `--legacy-layout` only for an existing `<dest>/<sample>/outs` integration.
 - `references/cellranger_inputs.md`: read when configuring sample sheets, read maps, `cellranger count`, `cellranger multi`, or storage destinations.
 - `references/atac_multiome_inputs.md`: read before any snATAC-seq or Multiome run: pipeline choice, read layout, `libraries.csv`, outputs to keep, failure patterns.
 
 ## Operating Rules
 
 - Do not delete raw FASTQs or SRA cache until zip creation and upload have succeeded, unless the user explicitly accepts that risk.
-- Do not recommend moving `fastq_input/<sample>` until all requested deliverables
+- Do not recommend moving `<staged_fastq_dir>` until all requested deliverables
   for that sample exist, especially loom files when `--create-bam`/velocyto was
   requested.
 - Use sample-specific GEO/SRA records to establish sample grouping, organism, and expected read layout. For chemistry, follow [the sample-level verification rule](#verify-cell-ranger-chemistry-for-each-gene-expression-sample).

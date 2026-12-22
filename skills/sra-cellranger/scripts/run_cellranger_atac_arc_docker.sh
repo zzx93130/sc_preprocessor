@@ -28,8 +28,26 @@ fi
 CR_REF_DIR="${CR_ATAC_REF_DIR:-${WORK}/reference/refdata-cellranger-arc-GRCh38-2020-A-2.0.0}"
 CR_FASTQ_BASE="${CR_FASTQ_BASE:-${WORK}/fastq_input}"
 CR_OUTPUT_BASE="${CR_OUTPUT_BASE:-${WORK}/outputs}"
-CR_RESULTS_BASE="${CR_RESULTS_BASE:-${WORK}/results}"
-CR_LOG_DIR="${CR_LOG_DIR:-${WORK}/logs}"
+CR_PROJECT="${CR_PROJECT:-default}"
+for component in "$CR_PROJECT" "$SAMPLE_ID"; do
+  if [[ ! "$component" =~ ^[[:alnum:]_.-]+$ || "$component" == "." || "$component" == ".." ]]; then
+    echo "[err] Invalid project or sample identifier" >&2
+    exit 2
+  fi
+done
+# An explicit CR_RESULTS_BASE retains the old caller-supplied output layout.
+if [[ -n "${CR_RESULTS_BASE:-}" ]]; then
+  RESULT_DIR="${CR_RESULTS_BASE}/${SAMPLE_ID}/outs"
+  CR_LOG_DIR="${CR_LOG_DIR:-${WORK}/logs}"
+else
+  SAMPLE_ARCHIVE="${CR_ARCHIVE_ROOT:-${WORK}/archive}/${CR_PROJECT}/${SAMPLE_ID}"
+  RESULT_DIR="${SAMPLE_ARCHIVE}/results/outs"
+  CR_LOG_DIR="${CR_LOG_DIR:-${SAMPLE_ARCHIVE}/logs}"
+  if [[ -e "$RESULT_DIR" || -L "$RESULT_DIR" ]]; then
+    echo "[err] Archive already exists: $RESULT_DIR" >&2
+    exit 1
+  fi
+fi
 CR_DOCKER_CONTEXT="${CR_DOCKER_CONTEXT:-desktop-linux}"
 CR_DOCKER_IMAGE="${CR_DOCKER_IMAGE:-debian:bookworm-slim}"
 CR_LOCALCORES="${CR_LOCALCORES:-8}"
@@ -44,14 +62,13 @@ CR_EXTRA_ARGS="${CR_EXTRA_ARGS:-}"
 
 FASTQ_DIR="${CR_FASTQ_BASE}/${SAMPLE_ID}"
 RUN_DIR="${CR_OUTPUT_BASE}/${SAMPLE_ID}"
-RESULT_DIR="${CR_RESULTS_BASE}/${SAMPLE_ID}/outs"
 LOG="${CR_LOG_DIR}/${TOOL}_${SAMPLE_ID}.log"
 
 if [[ ! -d "$CR_BIN_DIR" ]]; then echo "[err] missing ${TOOL}: $CR_BIN_DIR" >&2; exit 1; fi
 if [[ ! -d "$CR_REF_DIR" ]]; then echo "[err] missing ATAC/ARC reference: $CR_REF_DIR" >&2; exit 1; fi
 if [[ ! -d "$FASTQ_DIR" ]]; then echo "[err] missing staged FASTQs: $FASTQ_DIR" >&2; exit 1; fi
 
-mkdir -p "$CR_OUTPUT_BASE" "$CR_RESULTS_BASE" "$CR_LOG_DIR"
+mkdir -p "$CR_OUTPUT_BASE" "$CR_LOG_DIR"
 
 count_role() { # <dir> <prefix> <role>
   find "$1" -maxdepth 1 -name "${2}_S1_L*_${3}_001.fastq.gz" | wc -l | tr -d ' '

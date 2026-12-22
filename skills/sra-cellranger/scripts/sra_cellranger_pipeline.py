@@ -13,6 +13,9 @@ import argparse
 import csv
 import hashlib
 import os
+import json
+import tempfile
+import zipfile
 import shutil
 import subprocess
 import sys
@@ -100,6 +103,7 @@ def parse_args() -> argparse.Namespace:
                         help="Cell Ranger ARC/ATAC reference, e.g. refdata-cellranger-arc-GRCh38-2020-A-2.0.0 "
                              "(required for atac and multiome samples)")
     parser.add_argument("--outdir", type=Path, required=True, help="Project output directory")
+    parser.add_argument("--project", default="default", help="Project folder below the archive root")
     parser.add_argument("--storage", required=True, help="Local path, s3://, gs://, or rclone: destination")
     parser.add_argument("--cellranger", default="cellranger", help="Cell Ranger executable")
     parser.add_argument("--cellranger-atac", default="cellranger-atac", help="Cell Ranger ATAC executable")
@@ -200,7 +204,7 @@ def validate_samples(samples: list[Sample]) -> list[Sample]:
 
 def clean_id(value: str) -> str:
     cleaned = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in value.strip())
-    if not cleaned:
+    if not cleaned or cleaned in {".", ".."}:
         raise ValueError("empty sample identifier")
     return cleaned
 
@@ -224,7 +228,7 @@ def require_tools(args: argparse.Namespace, samples: list[Sample]) -> None:
         raise ValueError("--reference is required for rna samples")
     if assays & {"atac", "multiome"} and args.atac_reference is None:
         raise ValueError("--atac-reference is required for atac and multiome samples")
-    tools = ["prefetch", "fasterq-dump", "gzip", "zip"]
+    tools = ["prefetch", "fasterq-dump", "gzip"]
     tools += [exe for assay, exe in (("rna", args.cellranger), ("atac", args.cellranger_atac),
                                      ("multiome", args.cellranger_arc)) if assay in assays]
     if args.storage.startswith("s3://"):
@@ -397,24 +401,25 @@ def run_cellranger(
     return cr_dir / sample.name / "outs"
 
 
-def preserve_results(sample: Sample, outs_dir: Path, results_base: Path, dry_run: bool) -> Path:
-    result_dir = results_base / sample.name / "outs"
-    print(f"[results] {outs_dir} -> {result_dir}")
-    if not dry_run:
-        if not outs_dir.exists():
-            raise FileNotFoundError(f"Cell Ranger outs directory not found: {outs_dir}")
-        if result_dir.exists():
-            shutil.rmtree(result_dir)
-        result_dir.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(outs_dir, result_dir)
-    return result_dir
-
-
-def archive_fastqs(sample: Sample, staged_files: list[Path], archive_dir: Path, runner: Runner) -> Path:
-    archive_dir.mkdir(parents=True, exist_ok=True)
-    archive = archive_dir / f"{sample.name}_raw_fastqs.zip"
-    runner.run(["zip", "-j", str(archive), *[str(path) for path in staged_files]], log_name=f"zip_{sample.name}.log")
-    return archive
+def archive_fastqs(sample: Sample, files: list[Path], folder: Path) -> tuple[Path, str]:
+    folder.mkdir(parents=True, exist_ok=True)
+    archive = folder / f"{sample.name}.fastq.zip"
+    if not files or len({path.name for path in files}) != len(files):
+        raise ValueError(f"{sample.name}: empty FASTQ list or duplicate archive member")
+    members = []
+    with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_STORED) as bundle:
+        for path in files:
+            bundle.write(path, path.name)
+            members.append({"name": path.name, "size": path.stat().st_size, "sha256": sha256(path)})
+    with zipfile.ZipFile(archive) as bundle:
+        bad_file = bundle.testzip()
+        if bad_file is not None:
+            raise ValueError(f"FASTQ ZIP failed CRC verification: {bad_file}")
+    manifest = folder / f"{sample.name}.fastq.manifest.json"
+    manifest.write_text(json.dumps({"sample": sample.name, "files": members}, indent=2), encoding="utf-8")
+    digest = sha256(archive)
+    (folder / f"{archive.name}.sha256").write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
+    return archive, digest
 
 
 def upload_archive(archive: Path, storage: str, runner: Runner) -> str:
@@ -434,7 +439,16 @@ def upload_archive(archive: Path, storage: str, runner: Runner) -> str:
     print(f"[copy] {archive} -> {dest_path}")
     if not runner.dry_run:
         dest_path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(archive, dest_path)
+        if dest_path.exists():
+            if sha256(dest_path) != sha256(archive):
+                raise FileExistsError(f"Different archive file already exists: {dest_path}")
+        else:
+            with tempfile.TemporaryDirectory(dir=dest_path.parent) as tmp:
+                copied = Path(tmp) / archive.name
+                shutil.copy2(archive, copied)
+                if sha256(copied) != sha256(archive):
+                    raise IOError(f"Copy verification failed: {dest_path}")
+                copied.rename(dest_path)
     return str(dest_path)
 
 
@@ -515,6 +529,8 @@ def write_report(args: argparse.Namespace, sample_reports: list[dict[str, object
 def main() -> int:
     args = parse_args()
     args.outdir = args.outdir.expanduser().resolve()
+    if clean_id(args.project) != args.project:
+        raise ValueError("--project must be one directory name using letters, digits, dots, '-' or '_'")
     samples = load_samples(args)
     require_tools(args, samples)
 
@@ -522,29 +538,54 @@ def main() -> int:
     fastq_dir = args.outdir / "cache" / "fastq"
     staged_base = args.outdir / "staged_fastqs"
     cr_dir = args.outdir / "cellranger_work"
-    results_base = args.outdir / "results"
-    archive_dir = args.outdir / "archives"
-    log_dir = args.outdir / "logs"
-    for path in [raw_dir, fastq_dir, staged_base, cr_dir, results_base, archive_dir, log_dir]:
-        path.mkdir(parents=True, exist_ok=True)
-
-    runner = Runner(args.dry_run, log_dir)
+    archive_root = args.outdir / "archive"
+    project_dir = archive_root / args.project
+    runner = Runner(args.dry_run, args.outdir / "logs")
     sample_reports: list[dict[str, object]] = []
 
     for sample in samples:
         print(f"\n[sample] {sample.name} assay={sample.assay}")
+        sample_dir = project_dir / sample.name
+        if not args.dry_run and sample_dir.exists():
+            raise FileExistsError(f"Sample archive already exists: {sample_dir}")
+        runner.log_dir = args.outdir / "logs" / args.project / sample.name
+        command_start = len(runner.commands)
         include_technical = args.include_technical or sample.assay != "rna"
         for accession in sample.accessions:
             download_accession(accession, raw_dir, fastq_dir, runner, include_technical)
         staged_dir = staged_base / sample.name
         staged_files, libraries_csv = stage_fastqs(sample, args, fastq_dir, staged_dir, args.dry_run)
         outs_dir = run_cellranger(sample, args, staged_dir, cr_dir, runner, libraries_csv)
-        result_outs = preserve_results(sample, outs_dir, results_base, args.dry_run)
-        archive = archive_fastqs(sample, staged_files, archive_dir, runner)
-        upload_dest = upload_archive(archive, args.storage, runner)
+        result_outs = sample_dir / "results" / "outs"
+        archive = sample_dir / "archives" / f"{sample.name}.fastq.zip"
+        print(f"[results] {outs_dir} -> {result_outs}")
+        print(f"[archive] {archive}")
+        storage = args.storage.rstrip("/") + f"/{args.project}/{sample.name}/archives"
         digest = "dry-run"
-        if not args.dry_run and archive.exists():
-            digest = sha256(archive)
+        upload_dest = f"{storage}/{archive.name}"
+        if not args.dry_run:
+            project_dir.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=project_dir) as tmp:
+                pending = Path(tmp) / sample.name
+                shutil.copytree(outs_dir, pending / "results" / "outs")
+                bundle, digest = archive_fastqs(sample, staged_files, pending / "archives")
+                remote = args.storage.startswith(("s3://", "gs://", "rclone:"))
+                if remote or Path(args.storage).expanduser().resolve() != archive_root:
+                    upload_dest = upload_archive(bundle, storage, runner)
+                    for sidecar in (bundle.with_suffix(".zip.sha256"), bundle.with_suffix(".manifest.json")):
+                        upload_archive(sidecar, storage, runner)
+                shutil.copytree(runner.log_dir, pending / "logs")
+                repro = pending / "repro"
+                repro.mkdir()
+                metadata = {
+                    "project": args.project, "sample": sample.name, "assay": sample.assay,
+                    "accessions": sample.accessions, "fastq_zip_sha256": digest,
+                    "commands": runner.commands[command_start:],
+                }
+                (repro / "run.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+                if libraries_csv:
+                    shutil.copy2(libraries_csv, repro / "libraries.csv")
+                pending.rename(sample_dir)
         metrics = collect_metrics(result_outs) if not args.dry_run else {}
         removed = cleanup(sample, args, [raw_dir, fastq_dir, staged_dir, cr_dir / sample.name], runner)
         sample_reports.append(

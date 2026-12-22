@@ -21,6 +21,9 @@ paired-only derivative logic described here.
   Large work: `E:\sc_preprocessor\work`; durable results:
   `E:\sc_preprocessor\archive\<project>\<sample>`. Operator reports:
   `E:\sc_preprocessor\reports`; pipeline checks: configured `runs/reports`.
+- Follow the [sample archive layout](../SKILL.md#archive-layout). Under each
+  sample, use `archives/`, `results/outs/`, `logs/`, `repro/` and, when generated,
+  `loom/<sample>.loom`. The default project is `default`.
 - Read `reports/monitoring-interval.json`, latest dated monitor and relevant
   recovery/activation reports before acting. They are historical records;
   a lock/status file alone cannot establish a live owner.

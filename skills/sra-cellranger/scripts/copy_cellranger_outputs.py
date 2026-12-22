@@ -61,7 +61,9 @@ def detect_assay(outs: Path) -> str:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", type=Path, required=True, help="Cell Ranger output base containing <sample>/outs")
-    parser.add_argument("--dest", type=Path, required=True, help="Result base where <sample>/outs is written")
+    parser.add_argument("--dest", type=Path, required=True, help="Archive root, e.g. /data/archive")
+    parser.add_argument("--project", default="default", help="Project folder below the archive root")
+    parser.add_argument("--legacy-layout", action="store_true", help="Write the historical <dest>/<sample>/outs layout")
     parser.add_argument("--samples", nargs="*", help="Optional sample IDs; defaults to all output dirs with outs")
     parser.add_argument("--assay", choices=["auto", *KEEP_BY_ASSAY], default="auto",
                         help="Which keep-list to use; auto detects ATAC/Multiome from the fragments file")
@@ -80,10 +82,10 @@ def replace(src: Path, dest: Path) -> None:
         shutil.copy2(src, dest)
 
 
-def copy_one(run_dir: Path, dest_root: Path, assay: str = "auto") -> None:
+def copy_one(run_dir: Path, dest_root: Path, assay: str = "auto", *, legacy_layout: bool = True) -> None:
     sample = run_dir.name
     outs = run_dir / "outs"
-    dest_outs = dest_root / sample / "outs"
+    dest_outs = dest_root / sample / "outs" if legacy_layout else dest_root / sample / "results" / "outs"
     dest_outs.mkdir(parents=True, exist_ok=True)
     if assay == "auto":
         assay = detect_assay(outs)
@@ -99,6 +101,9 @@ def copy_one(run_dir: Path, dest_root: Path, assay: str = "auto") -> None:
 
 def main() -> int:
     args = parse_args()
+    if not args.project or args.project in {".", ".."} or Path(args.project).name != args.project:
+        raise ValueError("--project must be a single directory name")
+    dest_root = args.dest if args.legacy_layout else args.dest / args.project
     if args.samples:
         run_dirs = [args.source / sample for sample in args.samples]
     else:
@@ -107,7 +112,7 @@ def main() -> int:
         if not (run_dir / "outs").exists():
             print(f"[missing] {run_dir / 'outs'}")
             continue
-        copy_one(run_dir, args.dest, args.assay)
+        copy_one(run_dir, dest_root, args.assay, legacy_layout=args.legacy_layout)
     return 0
 
 

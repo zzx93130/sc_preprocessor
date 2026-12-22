@@ -9,6 +9,16 @@
 - **Recover long runs.** The Windows Docker deployment tracks stage checkpoints and can overlap one download with one sample's preprocessing lifecycle.
 - **Preserve evidence.** Keep expression matrices, QC reports, logs, optional RNA velocity loom files, and original FASTQ archives with verification records. ATAC and Multiome outputs include fragments and their indexes.
 
+## Sample archives
+
+Each sample has its own directory under `archive/<project>/<sample>/`.
+The project defaults to `default`. For example, open
+`archive/default/GSM_EXAMPLE/results/outs/` for matrices and QC.
+The same sample directory holds `archives/` for FASTQs and checksums,
+`logs/`, `repro/`, and `loom/` when generated.
+See the [archive layout and NAS copy rules](skills/sra-cellranger/SKILL.md#archive-layout)
+for the queue and standalone tools.
+
 ## Local dashboard
 
 After starting the Windows service, open [the local dashboard](http://127.0.0.1:9123). It shows each sample's current stage and recent logs, with controls to pause or resume the queue and retry failed samples.
