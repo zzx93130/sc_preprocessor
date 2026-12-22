@@ -62,6 +62,10 @@ column (or `--assay` with `--accessions`). Read
 [references/atac_multiome_inputs.md](references/atac_multiome_inputs.md) before
 running either new assay.
 
+On ARM64, review the [Box64 benchmarks and troubleshooting notes](references/box64_arm64.md)
+before testing Cell Ranger ARC. The Box64-only trial failed during differential
+ATAC analysis. Keep batch processing on hold until the full test passes.
+
 | Data | `assay` | Tool | Reference flag |
 | --- | --- | --- | --- |
 | scRNA-seq / snRNA-seq | `rna` (default) | `cellranger count` | `--reference` (`refdata-gex-*`) |
